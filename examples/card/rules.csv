@@ -1,0 +1,5 @@
+rule_id,target,priority,condition,expression,description
+MTI-AUTH,mti,1,type = 'authorization','0100',PLACEHOLDER: confirm the message type against the Visa specification
+PAN,2,1,,card.number,PLACEHOLDER: confirm the format against the Visa specification
+AMOUNT,4,1,"to_number(amount) >= 0 AND shift_decimal(to_number(amount), to_number(lookup('currencies', currency, 'decimals'))) = round(shift_decimal(to_number(amount), to_number(lookup('currencies', currency, 'decimals'))))","pad_left(to_text(shift_decimal(to_number(amount), to_number(lookup('currencies', currency, 'decimals')))), 12, '0')",Smallest currency unit; an amount with too many decimals does not match
+CURRENCY,49,1,,"lookup('currencies', currency, 'number')",Numeric currency code

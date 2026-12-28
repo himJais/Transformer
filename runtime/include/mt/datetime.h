@@ -16,6 +16,8 @@ struct DateTime {
     int second = 0;
 
     static int compare(const DateTime& a, const DateTime& b);
+    friend bool operator==(const DateTime& a, const DateTime& b) { return compare(a, b) == 0; }
+    friend bool operator!=(const DateTime& a, const DateTime& b) { return compare(a, b) != 0; }
 };
 
 // Patterns consist of yyyy, yy, MM, dd, HH, mm and ss. The letters T and Z and all characters other than letters

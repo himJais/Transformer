@@ -1,0 +1,8 @@
+{
+  "fields": [
+    {"path": "type", "type": "text"},
+    {"path": "card.number", "type": "text", "sensitive": true},
+    {"path": "amount", "type": "text"},
+    {"path": "currency", "type": "text"}
+  ]
+}

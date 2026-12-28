@@ -55,8 +55,16 @@ add_executable(mt_generate generator/src/main.cpp)
 target_link_libraries(mt_generate PRIVATE mt_generator)
 mt_set_warnings(mt_generate)
 
+# Optional TCP connections. The engine does not depend on it.
+add_library(mt_net STATIC net/src/endpoints.cpp net/src/tcp.cpp)
+target_include_directories(mt_net PUBLIC net/include)
+target_link_libraries(mt_net PRIVATE mt_runtime $<$<PLATFORM_ID:Windows>:ws2_32>)
+mt_set_warnings(mt_net)
+
 include(cmake/MtAddTransformation.cmake)
+add_subdirectory(examples/card)
 add_subdirectory(examples/generic)
+add_subdirectory(examples/order)
 
 if(BUILD_TESTING)
   add_subdirectory(tests)

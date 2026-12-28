@@ -1,0 +1,6 @@
+rule_id,target,priority,condition,expression,description
+REFERENCE,reference,1,,order.id,
+DESCRIPTION,lines[].description,1,,"substring(order.items[].name, 1, 20)",Shortened on purpose
+AMOUNT-MANY,lines[].amount,1,,order.items[].price * order.items[].quantity,
+AMOUNT-ONE,lines[].amount,2,,order.items[].price,Used when there is no quantity
+CURRENCY,lines[].currency,1,,order.currency,Read from outside the list

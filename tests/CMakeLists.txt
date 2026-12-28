@@ -19,7 +19,9 @@ mt_add_transformation(calls
 mt_add_transformation(lists
   INPUT config/lists_input.json OUTPUT config/lists_output.json RULES config/lists_rules.csv)
 
+find_package(Threads REQUIRED)
 add_executable(mt_tests
+  adapter_test.cpp
   csv_test.cpp
   datetime_test.cpp
   decimal_test.cpp
@@ -29,8 +31,9 @@ add_executable(mt_tests
   expression_test.cpp
   generator_test.cpp
   json_test.cpp
-  language_test.cpp)
+  language_test.cpp
+  net_test.cpp)
 target_link_libraries(mt_tests PRIVATE
-  mt_generator generic_example generic_mandatory language calls lists GTest::gtest_main)
+  mt_generator mt_net Threads::Threads card_example order_example generic_example generic_mandatory language calls lists GTest::gtest_main)
 mt_set_warnings(mt_tests)
 gtest_discover_tests(mt_tests)

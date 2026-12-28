@@ -5,8 +5,8 @@ the build compiles that into a library your application calls. New mappings need
 
 ## Status
 
-The rule language is complete: functions, lookup tables, nested fields and lists. Still to come are the card and order
-examples, a second adapter in the tests and the benchmark.
+The engine, the examples and the TCP component work. Still to come is the benchmark. In the card example, values that
+depend on Visa's specification are placeholders; see [examples/card](examples/card/README.md).
 
 ## Build and test
 
@@ -48,6 +48,41 @@ if (!result) { /* result.code, result.message, result.missing_fields */ }
 ```
 
 To receive warnings, pass `mt::Options` with your own `mt::Logger`. Warnings never contain field values.
+
+## Exchange messages over TCP
+
+`mt_net` is a separate library that connects to TCP endpoints, sends a message and waits for the reply. The engine does
+not depend on it.
+
+```json
+{"endpoints": [{"name": "host-a", "host": "host.example", "port": 5000, "receive_timeout_ms": 10000}]}
+```
+
+```cpp
+#include "mt/net/tcp.h"  // link with mt_net
+
+std::vector<mt::net::Endpoint> endpoints;
+std::string error;
+if (!mt::net::load_endpoints(json_text, endpoints, error)) { /* error */ }
+
+mt::net::Client client(endpoints[0]);  // connects on first use and keeps the connection
+std::string reply;
+mt::net::Status status = client.exchange(result.output, reply);
+if (!status) { /* status.code, status.message */ }
+```
+
+| Property | Default | Meaning |
+|---|---|---|
+| `name`, `host`, `port` | required | |
+| `connect_timeout_ms`, `send_timeout_ms` | 5000 | |
+| `receive_timeout_ms` | 30000 | For the whole reply |
+| `length_bytes` | 2 | Size of the big-endian length in front of each message, 1 to 4 |
+| `length_includes_itself` | false | Whether the length also counts its own bytes |
+| `max_message_bytes` | 65535 | |
+
+A request is never sent twice. After a timeout or a lost connection the application cannot know whether the other side
+processed the request, so it must decide whether to repeat or reverse it. **The connection is not encrypted.** Do not
+send real card data over an untrusted network without a secure tunnel.
 
 ## Add a rule
 

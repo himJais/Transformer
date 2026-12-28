@@ -21,6 +21,7 @@ mt::generated::<name>::transform(reader, writer, options)  ->  Result
 | Custom functions | `functions/` | Your own rule functions, compiled into the runtime library |
 | Generator library `mt_generator` | `generator/` | CSV, message definition and lookup loading, rule parser, type checker, code writer |
 | Generator tool `mt_generate` | `generator/src/main.cpp` | Command-line wrapper around the library |
+| Network library `mt_net` | `net/` | Optional TCP client with timeouts and message framing. Uses the runtime only to read its JSON configuration |
 | CMake function `mt_add_transformation` | `cmake/` | Runs the generator whenever a configuration file changes and builds the result |
 
 ## Configuration format
@@ -177,6 +178,18 @@ class Writer {
 
 Generated code sees only these two classes. `FieldInfo` holds the parsed path and a stable index, so an adapter for
 a C++ struct can switch on the index. `Position` holds one item index for each `[]` in the path.
+
+The tests run the examples through a second adapter, a flat map, to show that generated code does not depend on JSON.
+
+## Network component
+
+`mt_net` uses the sockets of the operating system directly, so it adds no dependency. A `Connection` sends and receives
+whole messages, each with a length in front. Every operation has a deadline for the whole message, so a slow sender
+cannot extend it. A `Client` keeps one connection, handles one exchange at a time, and closes the connection after any
+error so that a late reply is never matched to the next request. It checks before each request whether the connection
+was closed while idle, and then connects again. It does not resend requests. Error messages never hold message content.
+
+Not included: encryption (TLS), several outstanding requests on one connection, and heartbeats.
 
 ## Protection against code injection
 

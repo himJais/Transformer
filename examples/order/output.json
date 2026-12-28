@@ -1,0 +1,8 @@
+{
+  "fields": [
+    {"path": "reference", "type": "text", "mandatory": true},
+    {"path": "lines[].description", "type": "text", "max_length": 20, "default": "unnamed"},
+    {"path": "lines[].amount", "type": "number", "mandatory": true},
+    {"path": "lines[].currency", "type": "text", "max_length": 3}
+  ]
+}
