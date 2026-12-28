@@ -1,0 +1,12 @@
+{
+  "fields": [
+    {"path": "first", "type": "text", "default": "start"},
+    {"path": "lines[].amount", "type": "number", "mandatory": true},
+    {"path": "lines[].currency", "type": "text"},
+    {"path": "lines[].size", "type": "text", "default": "small"},
+    {"path": "lines[].detail.parts[].id", "type": "text"},
+    {"path": "lines[].detail.parts[].owner", "type": "text"},
+    {"path": "labels[]", "type": "text"},
+    {"path": "never[].used", "type": "text", "default": "x"}
+  ]
+}

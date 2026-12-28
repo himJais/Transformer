@@ -10,7 +10,7 @@ namespace {
 
 mt::FieldInfo field(std::vector<std::string> names, mt::Type type) {
     mt::FieldInfo info;
-    info.names = std::move(names);
+    for (auto& name : names) info.steps.push_back(mt::PathStep{std::move(name), false});
     info.type = type;
     return info;
 }
@@ -20,7 +20,7 @@ mt::ReadStatus read(const char* json, const mt::FieldInfo& info) {
     std::string error;
     EXPECT_TRUE(mt::parse_json(json, document, error)) << error;
     mt::Value value;
-    return mt::JsonReader(document).read(info, value);
+    return mt::JsonReader(document).read(info, {}, value);
 }
 
 std::string error_of(const std::string& json) {
@@ -73,8 +73,8 @@ TEST(Json, LimitsNesting) {
 
 TEST(Json, WritesNestedAndEscapedValues) {
     mt::JsonWriter writer;
-    writer.write(field({"a", "x\"y"}, mt::Type::text), std::string("line\nquote\" \\ \xC3\xA9"));
-    writer.write(field({"n"}, mt::Type::number), mt::decimal_literal("-0.10"));
-    writer.write(field({"a", "z"}, mt::Type::boolean), true);
+    writer.write(field({"a", "x\"y"}, mt::Type::text), {}, std::string("line\nquote\" \\ \xC3\xA9"));
+    writer.write(field({"n"}, mt::Type::number), {}, mt::decimal_literal("-0.10"));
+    writer.write(field({"a", "z"}, mt::Type::boolean), {}, true);
     EXPECT_EQ(writer.to_string(), "{\"a\":{\"x\\\"y\":\"line\\u000aquote\\\" \\\\ \xC3\xA9\",\"z\":true},\"n\":-0.1}");
 }

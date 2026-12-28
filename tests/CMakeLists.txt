@@ -13,16 +13,24 @@ mt_add_transformation(generic_mandatory
   INPUT ../examples/generic/input.json OUTPUT config/mandatory_output.json RULES ../examples/generic/rules.csv)
 mt_add_transformation(language
   INPUT config/language_input.json OUTPUT config/language_output.json RULES config/language_rules.csv)
+mt_add_transformation(calls
+  INPUT config/calls_input.json OUTPUT config/calls_output.json RULES config/calls_rules.csv
+  LOOKUPS config/units.csv config/colors.json)
+mt_add_transformation(lists
+  INPUT config/lists_input.json OUTPUT config/lists_output.json RULES config/lists_rules.csv)
 
 add_executable(mt_tests
   csv_test.cpp
+  datetime_test.cpp
   decimal_test.cpp
   example_test.cpp
+  functions_test.cpp
+  list_test.cpp
   expression_test.cpp
   generator_test.cpp
   json_test.cpp
   language_test.cpp)
 target_link_libraries(mt_tests PRIVATE
-  mt_generator generic_example generic_mandatory language GTest::gtest_main)
+  mt_generator generic_example generic_mandatory language calls lists GTest::gtest_main)
 mt_set_warnings(mt_tests)
 gtest_discover_tests(mt_tests)

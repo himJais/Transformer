@@ -1,0 +1,7 @@
+rule_id,target,priority,condition,expression,description
+amount,lines[].amount,1,,order.items[].price * 2,
+currency,lines[].currency,1,,order.currency,Read from outside the list
+size,lines[].size,1,order.items[].price >= 100,'large',
+part,lines[].detail.parts[].id,1,,order.items[].parts[].id,
+owner,lines[].detail.parts[].owner,1,,order.items[].name,Read from the outer list
+label,labels[],1,,upper(tags[]),

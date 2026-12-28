@@ -10,11 +10,17 @@ struct SourceFile {
     std::string text;
 };
 
+struct LookupSource {
+    std::string name;  // used in rules
+    SourceFile file;
+};
+
 struct Configuration {
     std::string name;  // C++ identifier for the generated namespace and files
     SourceFile input;  // message definition
     SourceFile output;
     SourceFile rules;
+    std::vector<LookupSource> lookups = {};
 };
 
 struct Generated {

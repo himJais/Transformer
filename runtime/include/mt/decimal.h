@@ -39,6 +39,14 @@ public:
     // At most kDivisionDigits significant digits, rounded half away from zero. No value if b is zero.
     static std::optional<Decimal> divide(const Decimal& a, const Decimal& b);
 
+    // Multiplies by 10^places, exactly. `places` may be negative.
+    static std::optional<Decimal> shift(const Decimal& value, std::int64_t places);
+    // Rounds half away from zero to the given number of decimal places.
+    static Decimal round(const Decimal& value, std::size_t places);
+
+    // The value as a whole number, or no value if it has decimals or does not fit.
+    std::optional<std::int64_t> to_integer() const;
+
     // Negative, zero or positive, like std::string::compare.
     static int compare(const Decimal& a, const Decimal& b);
 

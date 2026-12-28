@@ -5,8 +5,8 @@ the build compiles that into a library your application calls. New mappings need
 
 ## Status
 
-The path from configuration to a tested transformation works for nested fields, comparisons, `AND`/`OR`/`NOT`,
-exact arithmetic, priorities, defaults and mandatory fields. Functions, lookup tables and lists are not built yet.
+The rule language is complete: functions, lookup tables, nested fields and lists. Still to come are the card and order
+examples, a second adapter in the tests and the benchmark.
 
 ## Build and test
 
@@ -49,4 +49,60 @@ if (!result) { /* result.code, result.message, result.missing_fields */ }
 
 To receive warnings, pass `mt::Options` with your own `mt::Logger`. Warnings never contain field values.
 
-[docs/DESIGN.md](docs/DESIGN.md) describes the configuration format, rule grammar, evaluation rules and interfaces.
+## Add a rule
+
+Add a row to the rules file. Priority 1 is tried first, and an empty condition means always.
+
+```csv
+R3,field4,3,"field1 > 0 AND NOT field2 = 5","round(field1 / 3, 2)",Small values
+```
+
+Text goes in single quotes, and names that are not plain identifiers go in backticks: `` card.`expiry-date` ``. Put a cell
+that contains a comma in double quotes.
+
+## Add a message field
+
+Add an entry to the input or output definition. Mark lists with `[]`.
+
+```json
+{"path": "lines[].amount", "type": "number", "max_length": 12, "mandatory": true}
+```
+
+## Add a lookup table
+
+Create a CSV file whose first column is the key, for example `units.csv`:
+
+```csv
+unit,code,places
+cent,840,2
+```
+
+List it in CMake with `LOOKUPS units.csv`, and use it in a rule: `lookup('units', unit, 'code')`.
+
+## Add a function
+
+`shift_decimal` in [functions/custom_functions.cpp](functions/custom_functions.cpp) is a complete example.
+
+1. Write a C++ function. Parameters and results use `std::string` (text), `mt::Decimal` (number), `bool` (boolean) and
+   `mt::DateTime` (date). Return no value if the function cannot produce a result, and the rule then does not match.
+
+   ```cpp
+   std::optional<mt::Decimal> shift_decimal(const mt::Decimal& value, const mt::Decimal& places) {
+       const auto count = places.to_integer();
+       if (!count) return std::nullopt;
+       return mt::Decimal::shift(value, *count);
+   }
+   ```
+
+2. Register it in `register_custom_functions`. The signature supplies the types.
+
+   ```cpp
+   registry.add("shift_decimal", shift_decimal);
+   ```
+
+3. Use it in a rule: `shift_decimal(to_number(amount), 2)`. The generator now checks every call to it.
+
+Functions must be safe to call from several threads and must not throw. To keep them outside this repository, set the
+CMake variable `MT_CUSTOM_FUNCTIONS` to your own source file.
+
+[docs/DESIGN.md](docs/DESIGN.md) lists every function and describes the rule grammar, evaluation, lists and interfaces.

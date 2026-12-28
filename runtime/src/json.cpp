@@ -168,15 +168,31 @@ bool parse_json(std::string_view text, JsonNode& out, std::string& error) {
     return false;
 }
 
-ReadStatus JsonReader::read(const FieldInfo& field, Value& out) const {
-    const JsonNode* node = &document_;
-    for (const std::string& name : field.names) {
-        if (node->kind == JsonNode::Kind::null) return ReadStatus::null_value;
+namespace {
+
+// Follows the path as far as `position` gives list indexes. On ok, `node` is neither null nor missing.
+ReadStatus follow(const std::vector<PathStep>& steps, const Position& position, const JsonNode*& node) {
+    std::size_t list = 0;
+    for (const PathStep& step : steps) {
         if (node->kind != JsonNode::Kind::object) return ReadStatus::wrong_type;
-        node = node->find(name);
+        node = node->find(step.name);
         if (node == nullptr) return ReadStatus::missing;
+        if (node->kind == JsonNode::Kind::null) return ReadStatus::null_value;
+        if (!step.is_list || list >= position.size()) continue;
+        if (node->kind != JsonNode::Kind::array) return ReadStatus::wrong_type;
+        if (position[list] >= node->items.size()) return ReadStatus::missing;
+        node = &node->items[position[list++]];
+        if (node->kind == JsonNode::Kind::null) return ReadStatus::null_value;
     }
-    if (node->kind == JsonNode::Kind::null) return ReadStatus::null_value;
+    return ReadStatus::ok;
+}
+
+}  // namespace
+
+ReadStatus JsonReader::read(const FieldInfo& field, const Position& position, Value& out) const {
+    const JsonNode* node = &document_;
+    const ReadStatus status = follow(field.steps, position, node);
+    if (status != ReadStatus::ok) return status;
     if (field.type == Type::text && node->kind == JsonNode::Kind::text) {
         out = node->text;
     } else if (field.type == Type::number && node->kind == JsonNode::Kind::number) {
@@ -189,29 +205,54 @@ ReadStatus JsonReader::read(const FieldInfo& field, Value& out) const {
     return ReadStatus::ok;
 }
 
-void JsonWriter::write(const FieldInfo& field, const Value& value) {
+ReadStatus JsonReader::list_size(const ListInfo& list, const Position& parent, std::size_t& out) const {
+    const JsonNode* node = &document_;
+    const ReadStatus status = follow(list.steps, parent, node);
+    if (status != ReadStatus::ok) return status;
+    if (node->kind != JsonNode::Kind::array) return ReadStatus::wrong_type;
+    out = node->items.size();
+    return ReadStatus::ok;
+}
+
+// Creates missing objects on the way. Lists on the way were created by write_list.
+JsonNode& JsonWriter::locate(const std::vector<PathStep>& steps, const Position& position) {
     JsonNode* node = &document_;
-    for (const std::string& name : field.names) {
+    std::size_t list = 0;
+    for (const PathStep& step : steps) {
         node->kind = JsonNode::Kind::object;
         JsonNode* child = nullptr;
         for (auto& member : node->members) {
-            if (member.first == name) child = &member.second;
+            if (member.first == step.name) child = &member.second;
         }
         if (child == nullptr) {
-            node->members.emplace_back(name, JsonNode{});
+            node->members.emplace_back(step.name, JsonNode{});
             child = &node->members.back().second;
         }
         node = child;
+        if (step.is_list && list < position.size()) node = &node->items.at(position[list++]);
     }
+    return *node;
+}
+
+void JsonWriter::write_list(const ListInfo& list, const Position& parent, std::size_t size) {
+    JsonNode item;
+    if (!list.items_are_values) item.kind = JsonNode::Kind::object;
+    JsonNode& node = locate(list.steps, parent);
+    node.kind = JsonNode::Kind::array;
+    node.items.assign(size, item);
+}
+
+void JsonWriter::write(const FieldInfo& field, const Position& position, const Value& value) {
+    JsonNode& node = locate(field.steps, position);
     if (const auto* text = std::get_if<std::string>(&value)) {
-        node->kind = JsonNode::Kind::text;
-        node->text = *text;
+        node.kind = JsonNode::Kind::text;
+        node.text = *text;
     } else if (const auto* number = std::get_if<Decimal>(&value)) {
-        node->kind = JsonNode::Kind::number;
-        node->number = *number;
+        node.kind = JsonNode::Kind::number;
+        node.number = *number;
     } else {
-        node->kind = JsonNode::Kind::boolean;
-        node->boolean = std::get<bool>(value);
+        node.kind = JsonNode::Kind::boolean;
+        node.boolean = std::get<bool>(value);
     }
 }
 

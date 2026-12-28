@@ -7,6 +7,7 @@ const char* to_string(Type type) {
         case Type::text: return "text";
         case Type::number: return "number";
         case Type::boolean: return "boolean";
+        case Type::date: return "date";
     }
     return "unknown";
 }
@@ -14,7 +15,27 @@ const char* to_string(Type type) {
 Type type_of(const Value& value) {
     if (std::holds_alternative<std::string>(value)) return Type::text;
     if (std::holds_alternative<Decimal>(value)) return Type::number;
-    return Type::boolean;
+    if (std::holds_alternative<bool>(value)) return Type::boolean;
+    return Type::date;
+}
+
+std::string format_path(const std::vector<PathStep>& steps, const Position& position) {
+    std::string text;
+    std::size_t list = 0;
+    for (const PathStep& step : steps) {
+        if (!text.empty()) text += '.';
+        if (step.name.find_first_of(".[]`") == std::string::npos) {
+            text += step.name;
+        } else {
+            text += '`';
+            for (const char c : step.name) text += c == '`' ? std::string("``") : std::string(1, c);
+            text += '`';
+        }
+        if (!step.is_list) continue;
+        text += list < position.size() ? "[" + std::to_string(position[list]) + "]" : "[]";
+        ++list;
+    }
+    return text;
 }
 
 std::size_t text_length(std::string_view utf8) {

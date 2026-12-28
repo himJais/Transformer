@@ -2,7 +2,7 @@
 
 #include <algorithm>
 #include <set>
-#include <string_view>
+#include <stdexcept>
 #include <utility>
 
 #include "mt/json.h"
@@ -51,11 +51,7 @@ struct FieldLoader {
         if (!repeated.empty()) fail("property \"" + repeated + "\" is repeated");
 
         FieldInfo field;
-        field.path = required_text("path");
-        for (PathStep& step : parse_path(field.path)) {
-            if (step.is_list) fail("lists are not supported yet");
-            field.names.push_back(std::move(step.name));
-        }
+        field.steps = parse_path(required_text("path"));
 
         const std::string type = required_text("type");
         if (type == "text") field.type = Type::text;
@@ -88,14 +84,50 @@ struct FieldLoader {
     }
 };
 
+// Makes sure that every name has one meaning: a value, an object or a list.
+class Structure {
+public:
+    // Throws std::runtime_error if the field contradicts an earlier one.
+    void add(const FieldInfo& field) {
+        std::vector<PathStep> prefix;
+        for (std::size_t i = 0; i < field.steps.size(); ++i) {
+            const char* inner = i + 1 == field.steps.size() ? "a value" : "an object";
+            prefix.push_back(PathStep{field.steps[i].name, false});
+            if (field.steps[i].is_list) {
+                use(prefix, "a list", field);
+                prefix.back().is_list = true;
+            }
+            use(prefix, inner, field);
+        }
+    }
+
+private:
+    struct Use {
+        std::string meaning;
+        std::string field;
+    };
+
+    void use(const std::vector<PathStep>& prefix, const std::string& meaning, const FieldInfo& field) {
+        const std::string name = format_path(prefix);
+        const auto entry = uses_.emplace(name, Use{meaning, format_path(field.steps)});
+        const Use& earlier = entry.first->second;
+        if (entry.second) return;
+        if (earlier.meaning != meaning) {
+            throw std::runtime_error("\"" + name + "\" is " + meaning + " here but " + earlier.meaning + " in field \"" +
+                                     earlier.field + "\"");
+        }
+        if (meaning == "a value") throw std::runtime_error("this path is already defined");
+    }
+
+    std::map<std::string, Use> uses_;
+};
+
 }  // namespace
 
 const FieldInfo* Definition::find(const std::vector<PathStep>& path) const {
-    const auto matches = [&](const FieldInfo& field) {
-        return std::equal(field.names.begin(), field.names.end(), path.begin(), path.end(),
-                          [](const std::string& name, const PathStep& step) { return name == step.name; });
-    };
-    const auto it = std::find_if(fields.begin(), fields.end(), matches);
+    const std::string wanted = format_path(path);
+    const auto it = std::find_if(fields.begin(), fields.end(),
+                                 [&](const FieldInfo& field) { return format_path(field.steps) == wanted; });
     return it == fields.end() ? nullptr : &*it;
 }
 
@@ -115,7 +147,7 @@ Definition load_definition(const SourceFile& file, bool is_output, std::vector<s
         return definition;
     }
 
-    std::map<std::vector<std::string>, std::string> seen;
+    Structure structure;
     for (std::size_t i = 0; i < entries->items.size(); ++i) {
         const JsonNode& entry = entries->items[i];
         std::string where = "field " + std::to_string(i + 1);
@@ -126,20 +158,11 @@ Definition load_definition(const SourceFile& file, bool is_output, std::vector<s
             std::optional<Value> default_value;
             FieldInfo field = FieldLoader{entry, is_output}.load(default_value);
             field.index = definition.fields.size();
-            if (!seen.emplace(field.names, field.path).second) FieldLoader::fail("this path is already defined");
+            structure.add(field);
             definition.fields.push_back(std::move(field));
             definition.defaults.push_back(std::move(default_value));
         } catch (const std::runtime_error& error) {
             report(where + ": " + error.what());
-        }
-    }
-
-    // A path cannot be both a value and the parent of another field.
-    for (const auto& field : definition.fields) {
-        std::vector<std::string> parent = field.names;
-        for (parent.pop_back(); !parent.empty(); parent.pop_back()) {
-            const auto it = seen.find(parent);
-            if (it != seen.end()) report(it->second + ": is a value but also contains " + field.path);
         }
     }
     return definition;

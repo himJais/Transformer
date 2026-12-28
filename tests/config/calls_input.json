@@ -1,0 +1,11 @@
+{
+  "fields": [
+    {"path": "amount", "type": "text"},
+    {"path": "unit", "type": "text"},
+    {"path": "color", "type": "text"},
+    {"path": "first", "type": "text"},
+    {"path": "second", "type": "text"},
+    {"path": "date", "type": "text"},
+    {"path": "card", "type": "text", "sensitive": true}
+  ]
+}

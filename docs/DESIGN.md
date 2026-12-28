@@ -4,7 +4,7 @@ The engine turns an input message into an output message using configured rules 
 validates the configuration and writes C++ source, which is compiled with a small runtime library.
 
 ```
-rules.csv + input.json + output.json (+ lookups)
+rules.csv + input.json + output.json + lookup tables
         |  mt_generate (validates, fails the build on errors)
         v
 <name>.h / <name>.cpp / <name>_report.txt
@@ -13,14 +13,13 @@ rules.csv + input.json + output.json (+ lookups)
 mt::generated::<name>::transform(reader, writer, options)  ->  Result
 ```
 
-Sections marked **[planned]** describe agreed design that is not implemented yet.
-
 ## Components
 
 | Component | Folder | Responsibility |
 |---|---|---|
-| Runtime library `mt_runtime` | `runtime/` | Exact decimals, values, reader and writer interfaces, JSON adapter, warnings, evaluation helpers |
-| Generator library `mt_generator` | `generator/` | CSV and message definition loading, rule parser, type checker, code writer |
+| Runtime library `mt_runtime` | `runtime/` | Exact decimals, dates, built-in functions, reader and writer interfaces, JSON adapter, warnings, evaluation |
+| Custom functions | `functions/` | Your own rule functions, compiled into the runtime library |
+| Generator library `mt_generator` | `generator/` | CSV, message definition and lookup loading, rule parser, type checker, code writer |
 | Generator tool `mt_generate` | `generator/src/main.cpp` | Command-line wrapper around the library |
 | CMake function `mt_add_transformation` | `cmake/` | Runs the generator whenever a configuration file changes and builds the result |
 
@@ -43,13 +42,17 @@ Priorities are whole numbers from 1, and 1 is the highest.
 - `default` is allowed in output definitions only.
 - `mandatory` on an *input* field is documentation only. A missing input field makes a rule not match; it does
   not reject the message. An input value longer than its `max_length` is treated like a value of the wrong type.
-- Unknown properties, duplicate paths, and a path that is both a value and a parent (`a` and `a.b`) are errors.
+- Unknown properties, duplicate paths, and names used in two ways (`a` and `a.b`, or `a[]` and `a.b`) are errors.
+- `[]` after a name marks a list: `order.items[].price`, or `tags[]` for a list of plain values.
 
 **Paths.** Names are separated by dots. A name that is not a plain identifier goes in backticks inside
 expressions: `` card.`expiry-date` ``. In the `target` column and in message definitions the backticks are only
 needed when the name itself contains a dot, bracket or backtick. A backtick inside backticks is doubled.
 
-**Lookup tables [planned].**
+**Lookup tables (CSV or JSON).** In CSV the first column is the key and every other column is a value. In JSON a table
+is `{"key": "value"}` or `{"key": {"column": "value"}}`. Keys must be unique. A table is named after its file, so
+`currency.csv` is used as `lookup('currency', code)`, or `lookup('currency', code, 'column')` if it has several value
+columns. The result is always text. Only the columns that rules use are compiled in.
 
 ## Rule grammar
 
@@ -70,11 +73,11 @@ name        = identifier | "`" characters "`"
 text        = "'" characters "'"          a quote inside text is doubled: 'it''s'
 ```
 
-The parser accepts calls and `[]` already. Until functions and lists are built, the type checker reports them as
-unknown functions and unsupported lists.
-
 There are no implicit conversions. Both sides of a comparison must have the same type, and booleans can only be
 compared with `=` and `!=`. Text is compared byte by byte.
+
+Types are text, number, boolean and date. Dates exist only inside rules: convert them with `parse_date` and
+`format_date`.
 
 ## Evaluation
 
@@ -85,6 +88,63 @@ compared with `=` and `!=`. Text is compared byte by byte.
 - If the winning result does not fit the output field, the output field has no value. Lower-priority rules and
   the default are **not** tried, because the configured rule did match and replacing its answer would hide a problem.
 - All output fields are evaluated before anything is written, so a rejected message produces no output.
+
+## Functions
+
+Positions and lengths count characters (Unicode code points). "Fails" means that the rule does not match.
+
+| Function | Result |
+|---|---|
+| `concat(text, ...)` | The texts joined |
+| `substring(text, start)`, `substring(text, start, length)` | Part of the text. `start` counts from 1. Characters beyond the end are ignored |
+| `trim(text)` | Text without spaces, tabs and line breaks at both ends |
+| `upper(text)`, `lower(text)` | Changes the letters A to Z only, so the result does not depend on the machine's language |
+| `pad_left(text, length, pad)`, `pad_right(...)` | Text extended with the character `pad`. Longer text is returned unchanged |
+| `replace(text, from, to)` | Every occurrence replaced. Fails if `from` is empty |
+| `mask(text)`, `mask(text, first, last)` | Keeps the last 4 characters, or the given numbers, and replaces the rest with `*`. Text too short to hide anything is masked completely |
+| `round(number)`, `round(number, places)` | Rounded half away from zero |
+| `min(number, ...)`, `max(number, ...)`, `abs(number)` | |
+| `parse_date(text, pattern)` | A date. Fails unless the text matches exactly and is a real date with year, month and day |
+| `format_date(date, pattern)` | Text |
+| `now()` | The current date and time in UTC, read once for each message. `Options::clock` replaces it in tests |
+| `lookup(table, key)`, `lookup(table, key, column)` | Text from a lookup table. Fails if the key is absent |
+| `first_non_empty(value, ...)` | The first argument that is not missing, null or empty text. Later arguments are not evaluated. Fails if there is none |
+| `to_text(number)`, `to_text(boolean)` | Plain notation, or `true` and `false` |
+| `to_number(text)` | Fails unless the whole text is a number such as `-12.50` |
+| `shift_decimal(number, places)` | Custom function: moves the decimal point, so `shift_decimal(12.34, 2)` is `1234` |
+
+Date patterns use `yyyy`, `yy` (2000 to 2099), `MM`, `dd`, `HH`, `mm` and `ss`. `T`, `Z` and characters that are not
+letters stand for themselves.
+
+An argument of `first_non_empty` may be any expression. It counts as empty if a field inside it is missing or null. Any
+other failure, such as a wrong type, still makes the rule not match.
+
+**Registration.** `FunctionRegistry::add` takes a name and a C++ function, and derives the parameter types and the
+result type from its signature, so the two cannot disagree. The generator checks calls against the same registry that
+generated code uses. A name may be registered for several parameter lists. `lookup`, `first_non_empty` and `now` need
+more than argument values and are handled by the generator itself.
+
+## Lists
+
+A rule for `lines[].amount` that reads `order.items[].price` runs once for each item, in order. It can also read fields
+outside the list, such as `order.currency`.
+
+- Each output list is filled from one input list at the same depth, which the rules determine. Rules that read no list
+  use the one determined by the other rules of that output list.
+- The generator rejects a mapping if the item to use or the number of items is not clear: a rule that reads a list for a
+  target outside a list, two unrelated lists in one rule, rules that fill one output list from different input lists, or
+  an output list for which no rule reads a list.
+- An item without any values stays in the output as `{}`, or as `null` in a list of plain values, so positions match.
+- An empty input list gives an empty output list. If the input list is missing, null or not a list, the output list is
+  left out and its mandatory fields count as missing.
+- A mandatory field in a list is mandatory for each item. Errors and warnings show the item, counted from 0:
+  `lines[1].amount`.
+
+## Checks at generation time
+
+Besides types, names and duplicate priorities, the generator calculates constant expressions and reports those that
+always fail. It also rejects results that can be shown to be too long: constants, `concat`, `pad_left`, `pad_right` and
+`lookup` with a minimum length above the field's `max_length`.
 
 ## Decimals
 
@@ -105,25 +165,24 @@ library's own message can quote the input.
 ## Adapter interface
 
 ```cpp
-class Reader { virtual ReadStatus read(const FieldInfo& field, Value& out) const = 0; };
-class Writer { virtual void write(const FieldInfo& field, const Value& value) = 0; };
+class Reader {
+    virtual ReadStatus read(const FieldInfo& field, const Position& position, Value& out) const = 0;
+    virtual ReadStatus list_size(const ListInfo& list, const Position& parent, std::size_t& out) const = 0;
+};
+class Writer {
+    virtual void write_list(const ListInfo& list, const Position& parent, std::size_t size) = 0;
+    virtual void write(const FieldInfo& field, const Position& position, const Value& value) = 0;
+};
 ```
 
 Generated code sees only these two classes. `FieldInfo` holds the parsed path and a stable index, so an adapter for
-a C++ struct can switch on the index. **[planned]** For lists, both calls gain a position (one index for each `[]` in
-the path) and `Reader` gains `list_size`.
-
-## Function interface [planned]
-
-One registration table shared by the generator and the runtime holds the name, parameter types, return type and
-C++ implementation of each function. The generator checks calls against it, and generated code calls the
-implementation directly. A function reports failure by returning no value, which makes the rule not match.
+a C++ struct can switch on the index. `Position` holds one item index for each `[]` in the path.
 
 ## Protection against code injection
 
 Rules are parsed into a syntax tree and code is written from the tree. Rule ids and the transformation name are
 restricted to safe characters. All other configuration text appears only inside string literals in which every
-character except letters, digits and spaces is written as an octal escape. A digit that follows an escape is escaped too.
+character except letters, digits, spaces and `_ - .` is written as an octal escape. A digit that follows an escape is escaped too.
 
 ## Dependencies
 

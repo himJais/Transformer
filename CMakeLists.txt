@@ -26,9 +26,15 @@ FetchContent_Declare(nlohmann_json
   FIND_PACKAGE_ARGS 3.11)
 FetchContent_MakeAvailable(nlohmann_json)
 
+set(MT_CUSTOM_FUNCTIONS functions/custom_functions.cpp CACHE FILEPATH
+  "Source file that defines mt::register_custom_functions")
+
 add_library(mt_runtime STATIC
+  ${MT_CUSTOM_FUNCTIONS}
+  runtime/src/datetime.cpp
   runtime/src/decimal.cpp
   runtime/src/evaluation.cpp
+  runtime/src/functions.cpp
   runtime/src/json.cpp
   runtime/src/message.cpp)
 target_include_directories(mt_runtime PUBLIC runtime/include)
@@ -39,7 +45,8 @@ add_library(mt_generator STATIC
   generator/src/csv.cpp
   generator/src/definition.cpp
   generator/src/expression.cpp
-  generator/src/generator.cpp)
+  generator/src/generator.cpp
+  generator/src/lookup.cpp)
 target_include_directories(mt_generator PUBLIC generator/src)
 target_link_libraries(mt_generator PUBLIC mt_runtime)
 mt_set_warnings(mt_generator)

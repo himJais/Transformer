@@ -41,7 +41,8 @@ class JsonReader : public Reader {
 public:
     // The document must outlive the reader.
     explicit JsonReader(const JsonNode& document) : document_(document) {}
-    ReadStatus read(const FieldInfo& field, Value& out) const override;
+    ReadStatus read(const FieldInfo& field, const Position& position, Value& out) const override;
+    ReadStatus list_size(const ListInfo& list, const Position& parent, std::size_t& out) const override;
 
 private:
     const JsonNode& document_;
@@ -50,10 +51,13 @@ private:
 class JsonWriter : public Writer {
 public:
     JsonWriter() { document_.kind = JsonNode::Kind::object; }
-    void write(const FieldInfo& field, const Value& value) override;
+    void write_list(const ListInfo& list, const Position& parent, std::size_t size) override;
+    void write(const FieldInfo& field, const Position& position, const Value& value) override;
     std::string to_string() const;
 
 private:
+    JsonNode& locate(const std::vector<PathStep>& steps, const Position& position);
+
     JsonNode document_;
 };
 

@@ -1,0 +1,13 @@
+{
+  "fields": [
+    {"path": "minor", "type": "text", "max_length": 12},
+    {"path": "code", "type": "text", "max_length": 3},
+    {"path": "color", "type": "text"},
+    {"path": "name", "type": "text"},
+    {"path": "tidy_name", "type": "text"},
+    {"path": "date", "type": "text"},
+    {"path": "sent", "type": "text"},
+    {"path": "expired", "type": "boolean"},
+    {"path": "card", "type": "text"}
+  ]
+}

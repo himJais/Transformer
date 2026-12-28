@@ -1,15 +1,19 @@
 #include "generator.h"
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <map>
 #include <optional>
 #include <set>
+#include <stdexcept>
 #include <string_view>
 #include <utility>
 
 #include "csv.h"
 #include "definition.h"
 #include "expression.h"
+#include "lookup.h"
 #include "mt/evaluation.h"
 
 namespace mt::gen {
@@ -49,22 +53,20 @@ bool is_rule_id(std::string_view text) {
     });
 }
 
-std::string display(const std::vector<PathStep>& path) {
-    std::string text;
-    for (const PathStep& step : path) {
-        if (!text.empty()) text += '.';
-        text += step.name;
-        if (step.is_list) text += "[]";
-    }
-    return text;
-}
-
 // ---------------------------------------------------------------------------------------------------------------
 // Type checking
 
+// The value column that a lookup call uses, or columns.size() if there is no such column.
+std::size_t column_of(const Node& call, const Lookup& lookup) {
+    if (call.children.size() < 3) return 0;
+    const auto it = std::find(lookup.columns.begin(), lookup.columns.end(), call.children[2]->text);
+    return static_cast<std::size_t>(it - lookup.columns.begin());
+}
+
 class Checker {
 public:
-    Checker(const Definition& input, std::set<std::size_t>& used) : input_(input), used_(used) {}
+    Checker(const Definition& input, const std::map<std::string, Lookup>& lookups, std::set<std::size_t>& used)
+        : input_(input), lookups_(lookups), used_(used) {}
 
     void check(Node& node) {
         for (auto& child : node.children) check(*child);
@@ -76,7 +78,7 @@ public:
             case NodeKind::text: node.type = Type::text; break;
             case NodeKind::boolean: node.type = Type::boolean; break;
             case NodeKind::field: check_field(node); break;
-            case NodeKind::call: fail_at(node, "unknown function \"" + node.text + "\"");
+            case NodeKind::call: check_call(node); break;
             case NodeKind::negate:
             case NodeKind::add:
             case NodeKind::subtract:
@@ -102,13 +104,75 @@ public:
 
 private:
     void check_field(Node& node) {
-        for (const PathStep& step : node.path) {
-            if (step.is_list) fail_at(node, "lists are not supported yet");
-        }
         node.field = input_.find(node.path);
-        if (node.field == nullptr) fail_at(node, "unknown input field \"" + display(node.path) + "\"");
+        if (node.field == nullptr) fail_at(node, "unknown input field \"" + format_path(node.path) + "\"");
         node.type = node.field->type;
         used_.insert(node.field->index);
+    }
+
+    void check_call(Node& node) {
+        if (node.text == "now") {
+            if (!node.children.empty()) fail_at(node, "now takes no arguments");
+            node.type = Type::date;
+        } else if (node.text == "first_non_empty") {
+            if (node.children.empty()) fail_at(node, "first_non_empty needs at least one argument");
+            node.type = node.children[0]->type;
+            for (const auto& child : node.children) require(*child, node.type, "first_non_empty");
+        } else if (node.text == "lookup") {
+            check_lookup(node);
+        } else {
+            check_registered(node);
+        }
+    }
+
+    void check_lookup(Node& node) {
+        const auto& arguments = node.children;
+        if (arguments.size() < 2 || arguments.size() > 3 || arguments[0]->kind != NodeKind::text ||
+            (arguments.size() == 3 && arguments[2]->kind != NodeKind::text)) {
+            fail_at(node, "lookup needs a table name in quotes, a key and, if the table has several value columns, a "
+                          "column name in quotes");
+        }
+        require(*arguments[1], Type::text, "the key of lookup");
+        const auto table = lookups_.find(arguments[0]->text);
+        if (table == lookups_.end()) fail_at(*arguments[0], "unknown lookup table \"" + arguments[0]->text + "\"");
+        const Lookup& lookup = table->second;
+        if (arguments.size() == 2 && lookup.columns.size() != 1) {
+            fail_at(node, "lookup table \"" + arguments[0]->text + "\" has several value columns, so name one of them");
+        }
+        if (arguments.size() == 3 && column_of(node, lookup) == lookup.columns.size()) {
+            fail_at(*arguments[2], "lookup table \"" + arguments[0]->text + "\" has no column \"" +
+                                       arguments[2]->text + "\"");
+        }
+        if (arguments[1]->kind == NodeKind::text && lookup.rows.count(arguments[1]->text) == 0) {
+            fail_at(*arguments[1], "lookup table \"" + arguments[0]->text + "\" has no key \"" + arguments[1]->text +
+                                       "\"");
+        }
+        node.type = Type::text;
+    }
+
+    static void check_registered(Node& node) {
+        std::vector<Type> arguments;
+        for (const auto& child : node.children) arguments.push_back(child->type);
+        std::string accepted;
+        for (const Function& function : function_registry().functions()) {
+            if (function.name != node.text) continue;
+            if (function.accepts(arguments)) {
+                node.function = &function;
+                node.type = function.result;
+                return;
+            }
+            if (!accepted.empty()) accepted += " or ";
+            accepted += "(" + type_list(function.parameters) + (function.variadic ? ", ..." : "") + ")";
+        }
+        if (accepted.empty()) fail_at(node, "unknown function \"" + node.text + "\"");
+        fail_at(node, "function " + node.text + " takes " + accepted + " but is called with (" + type_list(arguments) +
+                          ")");
+    }
+
+    static std::string type_list(const std::vector<Type>& types) {
+        std::string text;
+        for (const Type type : types) text += (text.empty() ? "" : ", ") + std::string(to_string(type));
+        return text;
     }
 
     static void require(const Node& node, Type type, const char* user) {
@@ -131,6 +195,7 @@ private:
     }
 
     const Definition& input_;
+    const std::map<std::string, Lookup>& lookups_;
     std::set<std::size_t>& used_;
 };
 
@@ -165,11 +230,134 @@ std::optional<Value> constant_value(const Node& node) {
             if (!result) fail_at(node, "the result of this calculation always has too many digits");
             return Value(*result);
         }
+        case NodeKind::call: {
+            std::vector<std::optional<Value>> arguments;
+            for (const auto& child : node.children) arguments.push_back(constant_value(*child));
+            if (node.function == nullptr) return std::nullopt;
+            if (node.function->check) {
+                const std::string problem = node.function->check(arguments);
+                if (!problem.empty()) fail_at(node, problem);
+            }
+            std::vector<Value> values;
+            for (auto& argument : arguments) {
+                if (!argument) return std::nullopt;
+                values.push_back(*std::move(argument));
+            }
+            auto result = node.function->implementation(values);
+            if (!result) fail_at(node, "function " + node.text + " always fails with these arguments");
+            return result;
+        }
         default:
             for (const auto& child : node.children) constant_value(*child);  // reports errors inside
             return std::nullopt;
     }
 }
+
+// A lower limit for the length of a text result.
+std::size_t minimum_length(const Node& node, const std::map<std::string, Lookup>& lookups) {
+    if (const auto constant = constant_value(node)) return text_length(std::get<std::string>(*constant));
+    if (node.kind != NodeKind::call) return 0;
+    if (node.text == "concat") {
+        std::size_t length = 0;
+        for (const auto& child : node.children) length += minimum_length(*child, lookups);
+        return length;
+    }
+    if (node.text == "pad_left" || node.text == "pad_right") {
+        const auto wanted = constant_value(*node.children[1]);
+        const std::int64_t length = wanted ? std::get<Decimal>(*wanted).to_integer().value_or(0) : 0;
+        const std::size_t text = minimum_length(*node.children[0], lookups);
+        return length > 0 ? std::max(text, static_cast<std::size_t>(length)) : text;
+    }
+    if (node.text == "lookup") {
+        const Lookup& lookup = lookups.at(node.children[0]->text);
+        const std::size_t column = column_of(node, lookup);
+        std::optional<std::size_t> shortest;
+        for (const auto& row : lookup.rows) {
+            const std::size_t length = text_length(row.second[column]);
+            shortest = shortest ? std::min(*shortest, length) : length;
+        }
+        return shortest.value_or(0);
+    }
+    return 0;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Lists
+
+// The lists that contain a field, outermost first. Each path ends with the list.
+std::vector<std::vector<PathStep>> lists_around(const FieldInfo& field) {
+    std::vector<std::vector<PathStep>> lists;
+    for (std::size_t i = 0; i < field.steps.size(); ++i) {
+        if (field.steps[i].is_list) lists.emplace_back(field.steps.begin(), field.steps.begin() + static_cast<std::ptrdiff_t>(i) + 1);
+    }
+    return lists;
+}
+
+// Finds the input list that supplies the items of each output list.
+class ListMapping {
+public:
+    // Throws RuleError if the rule reads lists in a way that has no single meaning.
+    void add(const Rule& rule) {
+        std::vector<std::vector<PathStep>> inputs;
+        if (rule.condition) collect(*rule.condition, inputs);
+        collect(*rule.expression, inputs);
+
+        const auto outputs = lists_around(*rule.target);
+        if (inputs.size() > outputs.size()) {
+            throw RuleError("reads input list \"" + format_path(inputs.back()) + "\" but output field \"" +
+                            format_path(rule.target->steps) + "\" is " +
+                            (outputs.empty() ? "not in a list" : "in fewer lists") + ", so the item to use is ambiguous");
+        }
+        for (std::size_t i = 0; i < inputs.size(); ++i) {
+            const auto entry = sources_.emplace(format_path(outputs[i]), Source{inputs[i], rule.id});
+            const Source& source = entry.first->second;
+            if (format_path(source.input) != format_path(inputs[i])) {
+                throw RuleError("fills output list \"" + format_path(outputs[i]) + "\" from input list \"" +
+                                format_path(inputs[i]) + "\", but rule " + source.rule_id + " fills it from \"" +
+                                format_path(source.input) + "\"");
+            }
+        }
+    }
+
+    // Call after all rules were added.
+    void check_complete(const Rule& rule) const {
+        for (const auto& output : lists_around(*rule.target)) {
+            if (sources_.count(format_path(output)) == 0) {
+                throw RuleError("no rule for output list \"" + format_path(output) +
+                                "\" reads an input list, so its number of items is unknown");
+            }
+        }
+    }
+
+    // Null if no rule fills the output list.
+    const std::vector<PathStep>* source(const std::vector<PathStep>& output) const {
+        const auto it = sources_.find(format_path(output));
+        return it == sources_.end() ? nullptr : &it->second.input;
+    }
+
+private:
+    struct Source {
+        std::vector<PathStep> input;
+        std::string rule_id;
+    };
+
+    // Extends `lists` to the deepest lists that the expression reads.
+    static void collect(const Node& node, std::vector<std::vector<PathStep>>& lists) {
+        for (const auto& child : node.children) collect(*child, lists);
+        if (node.field == nullptr) return;
+        const auto found = lists_around(*node.field);
+        for (std::size_t i = 0; i < found.size(); ++i) {
+            if (i == lists.size()) {
+                lists.push_back(found[i]);
+            } else if (format_path(lists[i]) != format_path(found[i])) {
+                throw RuleError("reads both input list \"" + format_path(lists[i]) + "\" and \"" +
+                                format_path(found[i]) + "\", so the items to combine are ambiguous");
+            }
+        }
+    }
+
+    std::map<std::string, Source> sources_;
+};
 
 // ---------------------------------------------------------------------------------------------------------------
 // Rule loading
@@ -195,7 +383,8 @@ NodePtr parse_cell(const char* column, const std::string& text, Checker& checker
 
 bool is_blank(const std::string& text) { return text.find_first_not_of(" \t\r\n") == std::string::npos; }
 
-Rule load_rule(const CsvRow& row, const Definition& output, Checker& checker) {
+Rule load_rule(const CsvRow& row, const Definition& output, const std::map<std::string, Lookup>& lookups,
+               Checker& checker) {
     Rule rule;
     rule.line = row.line;
     rule.id = row.cells[0];
@@ -204,11 +393,7 @@ Rule load_rule(const CsvRow& row, const Definition& output, Checker& checker) {
     }
     const std::string& target = row.cells[1];
     try {
-        const std::vector<PathStep> path = parse_path(target);
-        for (const PathStep& step : path) {
-            if (step.is_list) throw RuleError("lists are not supported yet");
-        }
-        rule.target = output.find(path);
+        rule.target = output.find(parse_path(target));
     } catch (const std::runtime_error& error) {
         throw RuleError(std::string("target: ") + error.what());
     }
@@ -226,16 +411,19 @@ Rule load_rule(const CsvRow& row, const Definition& output, Checker& checker) {
     rule.expression = parse_cell("expression", row.cells[4], checker);
     if (rule.expression->type != rule.target->type) {
         throw RuleError(std::string("the result is a ") + to_string(rule.expression->type) + " but output field \"" +
-                        rule.target->path + "\" is a " + to_string(rule.target->type));
+                        format_path(rule.target->steps) + "\" is a " + to_string(rule.target->type));
     }
     const auto constant = constant_value(*rule.expression);
-    if (constant && !fits(*rule.target, *constant)) {
-        throw RuleError("the result is always longer than output field \"" + rule.target->path + "\" allows");
+    const bool too_long = rule.target->type == Type::text && rule.target->max_length != 0 &&
+                          minimum_length(*rule.expression, lookups) > rule.target->max_length;
+    if (too_long || (constant && !fits(*rule.target, *constant))) {
+        throw RuleError("the result is always longer than output field \"" + format_path(rule.target->steps) + "\" allows");
     }
     return rule;
 }
 
-std::vector<Rule> load_rules(const SourceFile& file, const Definition& output, Checker& checker,
+std::vector<Rule> load_rules(const SourceFile& file, const Definition& output,
+                             const std::map<std::string, Lookup>& lookups, Checker& checker, ListMapping& lists,
                              std::vector<std::string>& errors) {
     static const std::vector<std::string> header = {"rule_id",   "target",     "priority",
                                                     "condition", "expression", "description"};
@@ -253,6 +441,10 @@ std::vector<Rule> load_rules(const SourceFile& file, const Definition& output, C
         return rules;
     }
 
+    const auto report = [&](std::size_t row, const std::string& id, const std::string& rule_problem) {
+        errors.push_back(file.name + ": row " + std::to_string(row) + ": rule " + (id.empty() ? "(no id)" : id) + ": " +
+                         rule_problem);
+    };
     std::map<std::string, std::size_t> ids;
     std::map<std::pair<std::size_t, int>, std::string> priorities;
     for (std::size_t i = 1; i < rows.size(); ++i) {
@@ -264,16 +456,26 @@ std::vector<Rule> load_rules(const SourceFile& file, const Definition& output, C
             }
             const auto id = ids.emplace(row.cells[0], row.line);
             if (!id.second) throw RuleError("rule_id is already used in row " + std::to_string(id.first->second));
-            Rule rule = load_rule(row, output, checker);
+            Rule rule = load_rule(row, output, lookups, checker);
             const auto priority = priorities.emplace(std::make_pair(rule.target->index, rule.priority), rule.id);
             if (!priority.second) {
-                throw RuleError("output field \"" + rule.target->path + "\" already has priority " +
+                throw RuleError("output field \"" + format_path(rule.target->steps) + "\" already has priority " +
                                 std::to_string(rule.priority) + " in rule " + priority.first->second);
             }
+            lists.add(rule);
             rules.push_back(std::move(rule));
         } catch (const RuleError& error) {
-            errors.push_back(file.name + ": row " + std::to_string(row.line) + ": rule " +
-                             (row.cells[0].empty() ? "(no id)" : row.cells[0]) + ": " + error.what());
+            report(row.line, row.cells[0], error.what());
+        }
+    }
+    // A broken rule could be the one that reads the list, so this check needs every rule to be valid.
+    for (const Rule& rule : rules) {
+        if (!errors.empty()) break;
+        try {
+            lists.check_complete(rule);
+        } catch (const RuleError& error) {
+            report(rule.line, rule.id, error.what());
+            break;
         }
     }
     std::stable_sort(rules.begin(), rules.end(), [](const Rule& a, const Rule& b) {
@@ -285,7 +487,7 @@ std::vector<Rule> load_rules(const SourceFile& file, const Definition& output, C
 // ---------------------------------------------------------------------------------------------------------------
 // Code writing
 
-// A C++ string literal. Everything except letters, digits and spaces becomes a three-digit octal escape, so
+// A C++ string literal. Everything except letters, digits, spaces and _ - . becomes a three-digit octal escape, so
 // configuration text can never end the literal or form an escape or trigraph of its own. A digit right after an
 // escape is escaped too, because MSVC warns about it.
 std::string quote(std::string_view text) {
@@ -294,7 +496,8 @@ std::string quote(std::string_view text) {
     for (const char c : text) {
         const auto byte = static_cast<unsigned char>(c);
         const bool digit = c >= '0' && c <= '9';
-        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == ' ' || (digit && !after_escape)) {
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == ' ' || c == '_' || c == '-' || c == '.' ||
+            (digit && !after_escape)) {
             out += c;
             after_escape = false;
         } else {
@@ -317,25 +520,61 @@ const char* cpp_type(Type type) {
         case Type::text: return "std::string";
         case Type::number: return "mt::Decimal";
         case Type::boolean: return "bool";
+        case Type::date: return "mt::DateTime";
     }
     return "";
 }
 
-std::string field_literal(const FieldInfo& field) {
-    std::string names;
-    for (const std::string& name : field.names) {
-        if (!names.empty()) names += ", ";
-        names += text_literal(name);
+std::string steps_literal(const std::vector<PathStep>& steps) {
+    std::string text;
+    for (const PathStep& step : steps) {
+        if (!text.empty()) text += ", ";
+        text += "mt::PathStep{" + text_literal(step.name) + ", " + (step.is_list ? "true" : "false") + "}";
     }
-    return "mt::FieldInfo{" + std::to_string(field.index) + ", " + text_literal(field.path) + ", {" + names +
-           "}, mt::Type::" + to_string(field.type) + ", " + std::to_string(field.max_length) + ", " +
+    return "{" + text + "}";
+}
+
+std::string field_literal(const FieldInfo& field) {
+    return "mt::FieldInfo{" + std::to_string(field.index) + ", " + steps_literal(field.steps) + ", mt::Type::" + to_string(field.type) + ", " + std::to_string(field.max_length) + ", " +
            (field.mandatory ? "true" : "false") + ", " + (field.sensitive ? "true" : "false") + "}";
 }
 
 // Constants shared by all rules.
 struct Constants {
+    explicit Constants(const std::map<std::string, Lookup>& lookup_tables) : lookups(lookup_tables) {}
+
+    const std::map<std::string, Lookup>& lookups;
     std::map<std::string, std::size_t> numbers;  // by plain notation
+    std::map<std::string, std::size_t> functions;  // by call that finds the function
+    std::map<std::pair<std::string, std::size_t>, std::size_t> tables;  // by table name and column
     std::string declarations;
+
+    std::string function(const Node& call) {
+        std::string types;
+        for (const auto& child : call.children) {
+            types += (types.empty() ? "" : ", ") + std::string("mt::Type::") + to_string(child->type);
+        }
+        const std::string find = "mt::find_function(" + quote(call.text) + ", {" + types + "})";
+        const auto entry = functions.emplace(find, functions.size());
+        const std::string name = "kFunction" + std::to_string(entry.first->second);
+        if (entry.second) declarations += "const mt::Function " + name + " = " + find + ";\n";
+        return name;
+    }
+
+    std::string table(const Node& call) {
+        const Lookup& lookup = lookups.at(call.children[0]->text);
+        const std::size_t column = column_of(call, lookup);
+        const auto entry = tables.emplace(std::make_pair(call.children[0]->text, column), tables.size());
+        const std::string name = "kLookup" + std::to_string(entry.first->second);
+        if (entry.second) {
+            declarations += "const mt::LookupTable " + name + " = {\n";
+            for (const auto& row : lookup.rows) {
+                declarations += "    {" + text_literal(row.first) + ", " + text_literal(row.second[column]) + "},\n";
+            }
+            declarations += "};\n";
+        }
+        return name;
+    }
 
     std::string number(const Decimal& value) {
         const std::string text = value.to_string();
@@ -371,7 +610,7 @@ private:
 
     std::string new_variable() { return "v" + std::to_string(variables_++); }
 
-    void line_or_fail(const std::string& call) { line("if (!scope." + call + ") return mt::RuleOutcome::failed;"); }
+    void line_or_fail(const std::string& call) { line("if (!scope." + call + ") return " + failure_ + ";"); }
 
     // Writes the statements that evaluate the node and returns a C++ expression for its value.
     std::string emit(const Node& node) {
@@ -410,9 +649,63 @@ private:
             case NodeKind::subtract: return emit_arithmetic(node, "subtract");
             case NodeKind::multiply: return emit_arithmetic(node, "multiply");
             case NodeKind::divide: return emit_arithmetic(node, "divide");
-            case NodeKind::call: break;  // rejected by the checker
+            case NodeKind::call: return emit_call(node);
         }
         throw std::logic_error("cannot generate code for this node");
+    }
+
+    std::string emit_call(const Node& node) {
+        if (node.text == "now") return "scope.now()";
+        if (node.text == "first_non_empty") return emit_first_non_empty(node);
+        if (node.text == "lookup") {
+            const std::string key = emit(*node.children[1]);
+            const std::string variable = new_variable();
+            line("std::string " + variable + ";");
+            line_or_fail("lookup(" + constants_.table(node) + ", " + key + ", " + variable + ")");
+            return variable;
+        }
+        std::string arguments;
+        for (const auto& child : node.children) {
+            const std::string argument = emit(*child);
+            arguments += (arguments.empty() ? "" : ", ") + std::string("mt::Value(") + argument + ")";
+        }
+        const std::string variable = new_variable();
+        line(std::string(cpp_type(node.type)) + " " + variable + "{};");
+        line_or_fail("call(" + constants_.function(node) + ", {" + arguments + "}, " + variable + ")");
+        return variable;
+    }
+
+    // Each argument becomes a lambda, so that a missing field ends only that argument. Arguments after the first
+    // one with a value are not evaluated.
+    std::string emit_first_non_empty(const Node& node) {
+        const std::string type = cpp_type(node.type);
+        const std::string variable = new_variable();
+        const std::string empty = new_variable();
+        line(type + " " + variable + "{};");
+        line("bool " + empty + " = true;");
+        for (const auto& child : node.children) {
+            const std::string argument = new_variable();
+            const std::string out = new_variable();
+            line("if (" + empty + ") {");
+            ++indent_;
+            line("const auto " + argument + " = [&](" + type + "& " + out + ") -> bool {");
+            ++indent_;
+            const std::string outer_failure = std::exchange(failure_, "false");
+            const std::string value = emit(*child);
+            line(out + " = " + value + ";");
+            line("return true;");
+            failure_ = outer_failure;
+            --indent_;
+            line("};");
+            line_or_fail("try_argument(" + argument + ", " + variable + ", " + empty + ")");
+            --indent_;
+            line("}");
+        }
+        line("if (" + empty + ") {");
+        line("    scope.warn_all_empty();");
+        line("    return " + failure_ + ";");
+        line("}");
+        return variable;
     }
 
     std::string emit_comparison(const Node& node, const char* op) {
@@ -432,6 +725,7 @@ private:
 
     Constants& constants_;
     std::string code_;
+    std::string failure_ = "mt::RuleOutcome::failed";  // what the enclosing function returns on failure
     std::size_t indent_ = 1;
     std::size_t variables_ = 0;
 };
@@ -452,16 +746,61 @@ std::string write_header(const std::string& name) {
            "}  // namespace mt::generated::" + name + "\n";
 }
 
+struct OutputList {
+    std::vector<PathStep> input;
+    std::vector<PathStep> output;
+};
+
+// The output lists that rules fill, by path, with parents before children.
+std::vector<OutputList> filled_lists(const Definition& output, const ListMapping& mapping) {
+    std::vector<OutputList> lists;
+    std::set<std::string> seen;
+    for (const FieldInfo& field : output.fields) {
+        for (const auto& list : lists_around(field)) {
+            const auto* source = mapping.source(list);
+            if (source != nullptr && seen.insert(format_path(list)).second) lists.push_back({*source, list});
+        }
+    }
+    return lists;
+}
+
+// The code for a position in the list plans.
+std::string list_index(const std::vector<OutputList>& lists, const std::vector<PathStep>& path) {
+    for (std::size_t i = 0; i < lists.size(); ++i) {
+        if (format_path(lists[i].output) == format_path(path)) return std::to_string(i);
+    }
+    return "mt::kNoList";
+}
+
+std::string write_lists(const std::vector<OutputList>& lists, const Definition& output) {
+    std::string code;
+    for (const OutputList& list : lists) {
+        const bool plain_values = output.find(list.output) != nullptr;
+        FieldInfo enclosing;
+        enclosing.steps.assign(list.output.begin(), list.output.end() - 1);
+        const auto parents = lists_around(enclosing);
+        code += "    {mt::ListInfo{" + steps_literal(list.input) + ", false},\n     mt::ListInfo{" +
+                steps_literal(list.output) + ", " + (plain_values ? "true" : "false") + "},\n     " +
+                (parents.empty() ? "mt::kNoList" : list_index(lists, parents.back())) + "},\n";
+    }
+    return code;
+}
+
 std::string write_source(const std::string& name, const Definition& input, const Definition& output,
-                         const std::vector<Rule>& rules) {
-    Constants constants;
+                         const std::map<std::string, Lookup>& lookups, const std::vector<Rule>& rules,
+                         const std::vector<OutputList>& lists) {
+    Constants constants(lookups);
     std::string functions;
     for (std::size_t i = 0; i < rules.size(); ++i) functions += RuleWriter(constants).write(rules[i], i);
 
     std::string plans;
     std::size_t next = 0;
     for (const FieldInfo& field : output.fields) {
-        plans += "    {" + field_literal(field) + ",\n     {";
+        const auto around = lists_around(field);
+        const std::string list = around.empty() ? "mt::kNoList" : list_index(lists, around.back());
+        // Without rules for a list there are no items, and so nothing to write for its fields.
+        if (!around.empty() && list == "mt::kNoList") continue;
+        plans += "    {" + field_literal(field) + ",\n     " + list + ",\n     {";
         bool first = true;
         for (; next < rules.size() && rules[next].target == &field; ++next) {
             if (!first) plans += ", ";
@@ -483,31 +822,37 @@ std::string write_source(const std::string& name, const Definition& input, const
            constants.declarations +
            "\n[[maybe_unused]] const std::vector<mt::FieldInfo> kInput = {\n" + fields + "};\n\n" +
            functions +
+           "const std::vector<mt::ListPlan> kLists = {\n" + write_lists(lists, output) + "};\n\n"
            "const std::vector<mt::OutputPlan> kPlans = {\n" + plans + "};\n\n"
            "}  // namespace\n\n"
            "mt::Result transform(const mt::Reader& input, mt::Writer& output, const mt::Options& options) {\n"
-           "    return mt::run(kPlans, input, output, options);\n"
+           "    return mt::run(kLists, kPlans, input, output, options);\n"
            "}\n\n"
            "}  // namespace mt::generated::" + name + "\n";
 }
 
 std::string write_report(const std::string& name, const Definition& input, const std::set<std::size_t>& used,
-                         const Definition& output, const std::vector<Rule>& rules) {
+                         const Definition& output, const std::vector<Rule>& rules,
+                         const std::vector<OutputList>& lists) {
     std::string report = "Transformation " + name + ": " + std::to_string(rules.size()) + " rules, " +
                          std::to_string(input.fields.size()) + " input fields, " +
                          std::to_string(output.fields.size()) + " output fields\n";
     std::string unused;
     for (const FieldInfo& field : input.fields) {
-        if (used.count(field.index) == 0) unused += "  " + field.path + "\n";
+        if (used.count(field.index) == 0) unused += "  " + format_path(field.steps) + "\n";
     }
     report += "Input fields that no rule uses (dropped):\n" + (unused.empty() ? "  none\n" : unused);
 
     std::string without_rules;
     for (const FieldInfo& field : output.fields) {
         const bool found = std::any_of(rules.begin(), rules.end(), [&](const Rule& r) { return r.target == &field; });
-        if (!found) without_rules += "  " + field.path + "\n";
+        if (!found) without_rules += "  " + format_path(field.steps) + "\n";
     }
     report += "Output fields without rules:\n" + (without_rules.empty() ? "  none\n" : without_rules);
+    if (!lists.empty()) report += "Output lists:\n";
+    for (const OutputList& list : lists) {
+        report += "  " + format_path(list.output) + " from " + format_path(list.input) + "\n";
+    }
     return report;
 }
 
@@ -521,27 +866,35 @@ Generated generate(const Configuration& configuration) {
     }
     const Definition input = load_definition(configuration.input, false, result.errors);
     const Definition output = load_definition(configuration.output, true, result.errors);
+    std::map<std::string, Lookup> lookups;
+    for (const LookupSource& source : configuration.lookups) {
+        if (!lookups.emplace(source.name, load_lookup(source.file, result.errors)).second) {
+            result.errors.push_back(source.file.name + ": another lookup table is also named \"" + source.name + "\"");
+        }
+    }
     // Problems in a definition would cause misleading errors about unknown fields in the rules.
     if (!result.errors.empty()) return result;
 
     std::set<std::size_t> used;
-    Checker checker(input, used);
-    const std::vector<Rule> rules = load_rules(configuration.rules, output, checker, result.errors);
+    Checker checker(input, lookups, used);
+    ListMapping mapping;
+    const std::vector<Rule> rules = load_rules(configuration.rules, output, lookups, checker, mapping, result.errors);
     if (!result.errors.empty()) return result;
 
     for (const FieldInfo& field : output.fields) {
         const bool has_rule = std::any_of(rules.begin(), rules.end(), [&](const Rule& r) { return r.target == &field; });
         if (field.mandatory && !has_rule && !output.defaults[field.index]) {
             result.errors.push_back(configuration.output.name + ": field " + std::to_string(field.index + 1) + " (" +
-                                    field.path + "): is mandatory but has no rule and no default, so every message " +
+                                    format_path(field.steps) + "): is mandatory but has no rule and no default, so every message " +
                                     "would be rejected");
         }
     }
     if (!result.errors.empty()) return result;
 
+    const std::vector<OutputList> lists = filled_lists(output, mapping);
     result.header = write_header(configuration.name);
-    result.source = write_source(configuration.name, input, output, rules);
-    result.report = write_report(configuration.name, input, used, output, rules);
+    result.source = write_source(configuration.name, input, output, lookups, rules, lists);
+    result.report = write_report(configuration.name, input, used, output, rules, lists);
     return result;
 }
 

@@ -1,0 +1,10 @@
+rule_id,target,priority,condition,expression,description
+minor,minor,1,"shift_decimal(to_number(amount), to_number(lookup('units', unit, 'places'))) = round(shift_decimal(to_number(amount), to_number(lookup('units', unit, 'places'))))","pad_left(to_text(shift_decimal(to_number(amount), to_number(lookup('units', unit, 'places')))), 12, '0')",Smallest unit without silent rounding
+code,code,1,,"lookup('units', unit, 'code')",
+color,color,1,,"lookup('colors', color)",
+name,name,1,,"first_non_empty(first, second, 'nobody')",
+tidy,tidy_name,1,,"upper(first_non_empty(trim(first), first_non_empty(second)))",
+date,date,1,,"format_date(parse_date(date, 'yyyy-MM-dd'), 'ddMMyy')",
+sent,sent,1,,"format_date(now(), 'yyyy-MM-ddTHH:mm:ssZ')",
+expired,expired,1,,"parse_date(date, 'yyyy-MM-dd') < now()",
+card,card,1,,"mask(card, 6, 4)",

@@ -7,14 +7,10 @@
 #include <string_view>
 #include <vector>
 
+#include "mt/functions.h"
 #include "mt/message.h"
 
 namespace mt::gen {
-
-struct PathStep {
-    std::string name;
-    bool is_list = false;  // written name[]
-};
 
 enum class NodeKind {
     number,
@@ -49,6 +45,7 @@ struct Node {
     // Set by the type checker.
     Type type = Type::number;
     const FieldInfo* field = nullptr;
+    const Function* function = nullptr;  // null for special functions
 };
 
 using NodePtr = std::unique_ptr<Node>;

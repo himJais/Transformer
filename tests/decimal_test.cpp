@@ -88,4 +88,31 @@ TEST(Decimal, CountsDigitsInPlainNotation) {
     EXPECT_EQ(d("1234567890.5").digit_count(), 11U);
 }
 
+TEST(Decimal, Rounds) {
+    const auto round = [](const char* value, std::size_t places) { return Decimal::round(d(value), places).to_string(); };
+    EXPECT_EQ(round("2.5", 0), "3");
+    EXPECT_EQ(round("-2.5", 0), "-3");
+    EXPECT_EQ(round("2.4999", 0), "2");
+    EXPECT_EQ(round("0.05", 1), "0.1");
+    EXPECT_EQ(round("-0.04", 1), "0");
+    EXPECT_EQ(round("0.05", 0), "0");
+    EXPECT_EQ(round("999.995", 2), "1000");
+    EXPECT_EQ(round("1.5", 5), "1.5");
+}
+
+TEST(Decimal, Shifts) {
+    EXPECT_EQ(text(Decimal::shift(d("12.345"), 2)), "1234.5");
+    EXPECT_EQ(text(Decimal::shift(d("50"), 2)), "5000");
+    EXPECT_EQ(text(Decimal::shift(d("-5"), -3)), "-0.005");
+    EXPECT_EQ(text(Decimal::shift(d("1"), 200)), "none");
+    EXPECT_EQ(text(Decimal::shift(d("1"), 99999999999)), "none");
+}
+
+TEST(Decimal, ConvertsToInteger) {
+    EXPECT_EQ(d("-123456789012").to_integer(), -123456789012);
+    EXPECT_EQ(d("0").to_integer(), 0);
+    EXPECT_FALSE(d("1.5").to_integer());
+    EXPECT_FALSE(d("1e30").to_integer());
+}
+
 TEST(Decimal, LiteralThrowsOnBadText) { EXPECT_THROW(mt::decimal_literal("x"), std::invalid_argument); }

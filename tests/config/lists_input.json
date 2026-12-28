@@ -1,0 +1,9 @@
+{
+  "fields": [
+    {"path": "order.currency", "type": "text"},
+    {"path": "order.items[].price", "type": "number"},
+    {"path": "order.items[].name", "type": "text"},
+    {"path": "order.items[].parts[].id", "type": "text"},
+    {"path": "tags[]", "type": "text"}
+  ]
+}

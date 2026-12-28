@@ -9,7 +9,8 @@
 namespace {
 
 constexpr const char* kUsage =
-    "usage: mt_generate --name NAME --input INPUT.json --output OUTPUT.json --rules RULES.csv --out-dir DIR\n";
+    "usage: mt_generate --name NAME --input INPUT.json --output OUTPUT.json --rules RULES.csv --out-dir DIR\n"
+    "                   [--lookup TABLE_NAME=FILE]...\n";
 
 bool read_file(const std::string& path, mt::gen::SourceFile& file) {
     std::ifstream stream(path, std::ios::binary);
@@ -35,13 +36,23 @@ bool write_file(const std::string& path, const std::string& text) {
 int main(int argc, char** argv) {
     std::map<std::string, std::string> options = {
         {"--name", ""}, {"--input", ""}, {"--output", ""}, {"--rules", ""}, {"--out-dir", ""}};
+    mt::gen::Configuration configuration;
     for (int i = 1; i < argc; i += 2) {
+        const std::string value = i + 1 < argc ? argv[i + 1] : "";
+        const std::size_t separator = value.find('=');
+        if (std::string(argv[i]) == "--lookup" && separator != std::string::npos) {
+            mt::gen::LookupSource lookup;
+            lookup.name = value.substr(0, separator);
+            if (!read_file(value.substr(separator + 1), lookup.file)) return 1;
+            configuration.lookups.push_back(lookup);
+            continue;
+        }
         const auto option = options.find(argv[i]);
         if (option == options.end() || i + 1 >= argc) {
             std::cerr << kUsage;
             return 2;
         }
-        option->second = argv[i + 1];
+        option->second = value;
     }
     for (const auto& option : options) {
         if (option.second.empty()) {
@@ -50,7 +61,6 @@ int main(int argc, char** argv) {
         }
     }
 
-    mt::gen::Configuration configuration;
     configuration.name = options["--name"];
     if (!read_file(options["--input"], configuration.input) || !read_file(options["--output"], configuration.output) ||
         !read_file(options["--rules"], configuration.rules)) {

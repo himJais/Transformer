@@ -271,6 +271,36 @@ std::optional<Decimal> Decimal::divide(const Decimal& a, const Decimal& b) {
     return make(negative, shifted(std::move(limbs), shift - scale), 0);
 }
 
+std::optional<Decimal> Decimal::shift(const Decimal& value, std::int64_t places) {
+    if (value.is_zero()) return value;
+    const auto limit = static_cast<std::int64_t>(2 * kMaxDigits);
+    if (places > limit || places < -limit) return std::nullopt;
+    if (places < 0) return make(value.negative_, value.limbs_, value.scale_ + static_cast<std::size_t>(-places));
+    const auto up = static_cast<std::size_t>(places);
+    if (up <= value.scale_) return make(value.negative_, value.limbs_, value.scale_ - up);
+    return make(value.negative_, shifted(value.limbs_, up - value.scale_), 0);
+}
+
+Decimal Decimal::round(const Decimal& value, std::size_t places) {
+    if (value.scale_ <= places) return value;
+    std::string digits = to_digits(value.limbs_);
+    const std::size_t dropped = value.scale_ - places;
+    if (digits.size() < dropped) return Decimal();
+    const bool round_up = digits[digits.size() - dropped] >= '5';
+    digits.resize(digits.size() - dropped);
+    Limbs limbs = from_digits(digits);
+    if (round_up) limbs = add_limbs(limbs, Limbs{1U});
+    // At least one digit was dropped, so the result cannot exceed the limit.
+    return *make(value.negative_, std::move(limbs), places);
+}
+
+std::optional<std::int64_t> Decimal::to_integer() const {
+    if (scale_ > 0 || limbs_.size() > 2) return std::nullopt;  // up to 18 digits always fit
+    std::int64_t result = 0;
+    for (std::size_t i = limbs_.size(); i-- > 0;) result = result * kBase + limbs_[i];
+    return negative_ ? -result : result;
+}
+
 int Decimal::compare(const Decimal& a, const Decimal& b) {
     if (a.negative_ != b.negative_) return a.negative_ ? -1 : 1;
     const std::size_t scale = std::max(a.scale_, b.scale_);
