@@ -1,0 +1,12 @@
+{
+  "fields": [
+    {"path": "a", "type": "number"},
+    {"path": "b", "type": "number"},
+    {"path": "short", "type": "text", "max_length": 3},
+    {"path": "secret", "type": "text", "sensitive": true},
+    {"path": "customer.name", "type": "text"},
+    {"path": "customer.expiry-date", "type": "text"},
+    {"path": "flag", "type": "boolean"},
+    {"path": "unused", "type": "text"}
+  ]
+}

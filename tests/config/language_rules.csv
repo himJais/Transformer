@@ -1,0 +1,13 @@
+rule_id,target,priority,condition,expression,description
+sum,sum,1,,a + b,
+quotient,quotient,1,,a / b,Falls back to the default when b is zero
+precedence,precedence,1,,-(a - b) * 2 + a / 1,
+limited-2,limited,2,,'low',Listed out of order on purpose
+limited-1,limited,1,,customer.name,
+or,or_result,1,a > 0 OR b > 0,'yes',b is not read when a is positive
+and,and_result,1,NOT (a > 0 AND b > 0),'no',b is not read when a is not positive
+name,person.name,1,,customer.name,
+expiry,person.expiry,1,,customer.`expiry-date`,
+two,2,1,secret != '',secret,
+quoted,quoted,1,short = 'abc',"'it''s, ""quoted""'",Commas and quotes
+negated,negated,1,flag = TRUE OR flag = false,NOT flag,

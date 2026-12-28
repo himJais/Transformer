@@ -1,0 +1,6 @@
+{
+  "fields": [
+    {"path": "field1", "type": "number"},
+    {"path": "field2", "type": "number"}
+  ]
+}

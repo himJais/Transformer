@@ -1,0 +1,3 @@
+rule_id,target,priority,condition,expression,description
+R1,field4,1,field1 > 100,field1 * 50,Large values
+R2,field4,2,field1 > 40 AND field2 > 0,40 * field1,Standard values

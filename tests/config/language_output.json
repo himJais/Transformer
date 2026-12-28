@@ -1,0 +1,16 @@
+{
+  "fields": [
+    {"path": "sum", "type": "number"},
+    {"path": "quotient", "type": "number", "default": -1.50},
+    {"path": "precedence", "type": "number"},
+    {"path": "limited", "type": "text", "max_length": 5, "default": "none"},
+    {"path": "or_result", "type": "text"},
+    {"path": "and_result", "type": "text"},
+    {"path": "person.name", "type": "text"},
+    {"path": "person.expiry", "type": "text"},
+    {"path": "2", "type": "text"},
+    {"path": "quoted", "type": "text"},
+    {"path": "negated", "type": "boolean"},
+    {"path": "constant", "type": "text", "default": "it's \"ok\" ??/ \\ é"}
+  ]
+}
