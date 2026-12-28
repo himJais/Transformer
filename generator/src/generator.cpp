@@ -286,14 +286,19 @@ std::vector<Rule> load_rules(const SourceFile& file, const Definition& output, C
 // Code writing
 
 // A C++ string literal. Everything except letters, digits and spaces becomes a three-digit octal escape, so
-// configuration text can never end the literal or form an escape or trigraph of its own.
+// configuration text can never end the literal or form an escape or trigraph of its own. A digit right after an
+// escape is escaped too, because MSVC warns about it.
 std::string quote(std::string_view text) {
     std::string out = "\"";
+    bool after_escape = false;
     for (const char c : text) {
         const auto byte = static_cast<unsigned char>(c);
-        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == ' ') {
+        const bool digit = c >= '0' && c <= '9';
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == ' ' || (digit && !after_escape)) {
             out += c;
+            after_escape = false;
         } else {
+            after_escape = true;
             out += '\\';
             out += static_cast<char>('0' + (byte >> 6U));
             out += static_cast<char>('0' + ((byte >> 3U) & 7U));

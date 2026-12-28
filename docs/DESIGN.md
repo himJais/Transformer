@@ -123,7 +123,7 @@ implementation directly. A function reports failure by returning no value, which
 
 Rules are parsed into a syntax tree and code is written from the tree. Rule ids and the transformation name are
 restricted to safe characters. All other configuration text appears only inside string literals in which every
-character except letters, digits and spaces is written as an octal escape.
+character except letters, digits and spaces is written as an octal escape. A digit that follows an escape is escaped too.
 
 ## Dependencies
 
